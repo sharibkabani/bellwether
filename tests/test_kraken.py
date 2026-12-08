@@ -120,3 +120,55 @@ def test_live_snapshot_none_when_assetpairs_fails(monkeypatch):
     monkeypatch.setattr(v, "_public", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("net")))
     # No asset map → snapshot returns None so the trader skips reconciliation.
     assert v.account_snapshot() is None
+
+
+def test_live_order_uses_valid_kraken_ordertype(monkeypatch):
+    import base64
+
+    v = KrakenVenue(
+        [Instrument("BTC", "Bitcoin", "Major", "XBTCAD")],
+        api_key="k",
+        api_secret=base64.b64encode(b"x").decode(),
+        paper=False,
+    )
+
+    monkeypatch.setattr(
+        v,
+        "_ticker",
+        lambda pair: Quote(symbol=pair, last=100.0, bid=99.0, ask=101.0),
+    )
+
+    captured: dict[str, str] = {}
+
+    def _fake_private(method, data):
+        if method == "AddOrder":
+            captured["method"] = method
+            captured["ordertype"] = data.get("ordertype", "")
+        return {"txid": ["T123"]}
+
+    monkeypatch.setattr(v, "_private", _fake_private)
+    monkeypatch.setattr(v, "_confirm_fill", lambda txid: None)  # skip the fill-poll loop
+
+    market_order = Order(
+        symbol="BTC",
+        pair="XBTCAD",
+        action=Action.BUY,
+        quantity=0.01,
+        order_type=OrderType.MARKET,
+    )
+    fill = v.place_order(market_order)
+    assert fill is not None
+    assert captured["method"] == "AddOrder"
+    assert captured["ordertype"] == "market"
+
+    limit_order = Order(
+        symbol="BTC",
+        pair="XBTCAD",
+        action=Action.BUY,
+        quantity=0.01,
+        order_type=OrderType.LIMIT,
+        limit_price=102.0,
+    )
+    fill2 = v.place_order(limit_order)
+    assert fill2 is not None
+    assert captured["ordertype"] == "limit"

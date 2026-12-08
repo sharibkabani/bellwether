@@ -133,15 +133,28 @@ def build_memory(cfg: Config, storage: "Storage", client=None):
     return ReflectionMemory(storage, cfg.learning.memory_file, client=client)
 
 
+def _build_news(cfg: Config) -> "NewsFeed | None":
+    """RSS headlines, plus hot Reddit posts when a Monid key is set."""
+    if not cfg.news.enabled:
+        return None
+    from .news import NewsFeed, RedditFeed
+
+    social = None
+    if cfg.monid_api_key and cfg.news.subreddits:
+        social = RedditFeed(
+            cfg.monid_api_key,
+            cfg.news.subreddits,
+            min_likes=cfg.news.reddit_min_likes,
+            refresh_sec=cfg.strategy.trending_refresh_sec,
+        )
+    return NewsFeed(feeds=cfg.news.feeds or None, max_headlines=cfg.news.max_headlines, social=social)
+
+
 def build_news_inspector(cfg: Config, storage: "Storage | None" = None) -> TrendingStrategy:
     """A TrendingStrategy wired exactly like the live one (same feeds, limits and
     journal lessons) but with no model attached: for ``bw news`` to show the
     prompt the AI receives without spending an LLM call."""
-    from .news import NewsFeed
-
-    news = None
-    if cfg.news.enabled:
-        news = NewsFeed(feeds=cfg.news.feeds or None, max_headlines=cfg.news.max_headlines)
+    news = _build_news(cfg)
     lessons_provider = None
     if storage is not None and cfg.learning.enabled:
         lessons_provider = build_memory(cfg, storage).lessons_text
@@ -173,17 +186,9 @@ def build_engine(cfg: Config, storage: "Storage | None" = None) -> SignalEngine:
     if cfg.strategy.use_trending and cfg.llm.enabled:
         client = _build_llm_client(cfg)
         if client is not None:
-            news = None
-            if cfg.news.enabled:
-                from .news import NewsFeed
-
-                news = NewsFeed(
-                    feeds=cfg.news.feeds or None,
-                    max_headlines=cfg.news.max_headlines,
-                )
             trending = TrendingStrategy(
                 client,
-                news=news,
+                news=_build_news(cfg),
                 max_symbols=cfg.strategy.max_symbols_per_cycle,
                 per_coin_headlines=cfg.news.per_coin,
                 general_headlines=cfg.news.general,

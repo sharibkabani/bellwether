@@ -105,6 +105,8 @@ news:
   max_headlines: 40                 # how many recent headlines to pull per cycle
   per_coin: 3                       # headlines matched to each coin in the prompt
   general: 6                        # top market headlines included for context
+  subreddits: [CryptoCurrency]       # hot Reddit posts via Monid (needs MONID_API_KEY); 1 free call each per refresh
+  reddit_min_likes: 50              # skip low-engagement posts
 
 kraken:
   api_base: https://api.kraken.com

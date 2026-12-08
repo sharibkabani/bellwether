@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
+import time
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from xml.etree import ElementTree as ET
@@ -61,11 +62,89 @@ def _parse_date(s: str | None) -> _dt.datetime | None:
     return None
 
 
+MONID_RUN_URL = "https://api.monid.ai/v1/run"
+
+
+class RedditFeed:
+    """Hot posts from crypto subreddits, via Monid's free Reddit endpoint.
+
+    Monid's free tier allows 50 calls/hour and 200/day per workspace, shared with
+    its other free social tools. So this re-fetches at most once per
+    ``refresh_sec``, however often it is asked. The AI signal asks every cycle
+    while its LLM is failing. Failures are cached too, so an error doesn't
+    spend the quota on retries.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        subreddits: list[str],
+        min_likes: int = 50,
+        refresh_sec: float = 1800.0,
+        timeout: int = 45,
+    ):
+        self._key = api_key
+        self._subs = subreddits
+        self._min_likes = min_likes
+        self._refresh = refresh_sec
+        self._timeout = timeout
+        self._cache: list[Headline] = []
+        self._fetched_at: float | None = None
+
+    def headlines(self) -> list[Headline]:
+        now = time.monotonic()
+        if self._fetched_at is not None and now - self._fetched_at < self._refresh:
+            return list(self._cache)
+        posts: list[Headline] = []
+        for sub in self._subs:
+            try:
+                resp = requests.post(
+                    MONID_RUN_URL,
+                    json={
+                        "provider": "sft",
+                        "endpoint": "/free/reddit/subreddit-posts",
+                        "input": {"body": {"subreddit": sub, "sort": "hot", "limit": 25}},
+                    },
+                    headers={"Authorization": f"Bearer {self._key}"},
+                    timeout=self._timeout,
+                )
+                resp.raise_for_status()
+                posts.extend(self._parse(resp.json(), self._min_likes))
+            except Exception:
+                continue  # fail soft per subreddit
+        self._cache, self._fetched_at = posts, now
+        return list(posts)
+
+    @staticmethod
+    def _parse(data: dict, min_likes: int) -> list[Headline]:
+        out = []
+        for p in ((data.get("output") or {}).get("posts") or []):
+            title = _clean(p.get("title"))
+            likes = int(p.get("likes") or 0)
+            if not title or likes < min_likes:
+                continue
+            out.append(
+                Headline(
+                    title=f"{title} ({likes} upvotes, {int(p.get('comments') or 0)} comments)",
+                    source=f"r/{p.get('subreddit') or 'reddit'}",
+                    published=_parse_date(p.get("postedAt")),
+                )
+            )
+        return out
+
+
 class NewsFeed:
-    def __init__(self, feeds: list[str] | None = None, max_headlines: int = 40, timeout: int = 10):
+    def __init__(
+        self,
+        feeds: list[str] | None = None,
+        max_headlines: int = 40,
+        timeout: int = 10,
+        social: RedditFeed | None = None,
+    ):
         self._feeds = feeds or DEFAULT_FEEDS
         self._max = max_headlines
         self._timeout = timeout
+        self._social = social
 
     def headlines(self) -> list[Headline]:
         """Fetch, parse, dedupe, and sort all feeds (newest first)."""
@@ -88,7 +167,16 @@ class NewsFeed:
             if key and key not in seen:
                 seen.add(key)
                 deduped.append(h)
-        return deduped[: self._max]
+        news = deduped[: self._max]
+        # Reddit posts are added after the cap, so a busy RSS day can't push them
+        # out. RedditFeed already limits how many there are (min_likes).
+        social: list[Headline] = []
+        if self._social is not None:
+            try:
+                social = self._social.headlines()
+            except Exception:
+                social = []
+        return sorted(news + social, key=lambda h: h.published or _EPOCH, reverse=True)
 
     @staticmethod
     def _parse(content: bytes, url: str) -> list[Headline]:

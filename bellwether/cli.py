@@ -275,8 +275,9 @@ def cmd_news(args) -> int:
     sources = sorted({h.source for h in headlines})
     freshest = _age(headlines[0].published) if headlines else "-"
     console.print(
-        f"[bold]News feed[/] · {len(headlines)} headlines from "
-        f"{len(sources)}/{len(feeds)} feeds ({', '.join(sources) or 'none reachable'}) · newest {freshest}"
+        f"[bold]News feed[/] · {len(headlines)} headlines · {len(feeds)} RSS feeds"
+        f"{' + Reddit (Monid)' if cfg.monid_api_key and cfg.news.subreddits else ''}"
+        f" · sources: {', '.join(sources) or 'none reachable'} · newest {freshest}"
     )
 
     # 1. Coin-specific news attached to each coin in the prompt.

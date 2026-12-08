@@ -117,6 +117,11 @@ class NewsConfig:
     max_headlines: int = 40
     per_coin: int = 3
     general: int = 6
+    # Hot Reddit posts added to the headlines through Monid's free API. This
+    # only runs when MONID_API_KEY is set. Each subreddit costs 1 call per
+    # trending refresh (48/day at 30 min). The free tier allows 200/day.
+    subreddits: list[str] = field(default_factory=lambda: ["CryptoCurrency"])
+    reddit_min_likes: int = 50                 # skip low-engagement posts
 
 
 @dataclass
@@ -189,6 +194,10 @@ class Config:
     @property
     def kraken_api_secret(self) -> str:
         return os.environ.get("KRAKEN_API_SECRET", "")
+
+    @property
+    def monid_api_key(self) -> str:
+        return os.environ.get("MONID_API_KEY", "")
 
     @property
     def smtp_password(self) -> str:
